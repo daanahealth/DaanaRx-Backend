@@ -39,9 +39,13 @@ import settingsRoutes from '../services/inventory/src/routes/settings';
 // Transaction
 import transactionRoutes from '../services/transaction/src/routes/transactions';
 import cartsRoutes from '../services/transaction/src/routes/carts';
+import requestsRoutes from '../services/transaction/src/routes/requests';
+import { cancelRequestsForDeactivatedProvider } from '../services/transaction/src/requests/service';
+import { setProviderDeactivatedHandler } from '../services/auth/src/providers/hooks';
 import reportsRoutes, { transactionLogRoutes } from '../services/transaction/src/routes/reports';
 // Notification
 import feedbackRoutes from '../services/notification/src/routes/feedback';
+import notificationsRoutes from '../services/notification/src/routes/notifications';
 
 // Make any boot failure loud and fast (instead of a silent port-scan timeout).
 process.on('uncaughtException', (err) => {
@@ -92,12 +96,19 @@ app.use('/inventory', statsRoutes); // /stats, /expiry/*
 
 // ---- Transaction (specific prefixes before the root transactionRoutes) ----
 app.use('/transactions/carts', cartsRoutes);
+app.use('/transactions/requests', requestsRoutes);
 app.use('/transactions/reports', reportsRoutes);
 app.use('/transactions/transactions', transactionLogRoutes);
 app.use('/transactions', transactionRoutes); // /, /all, /checkout, /:id
 
 // ---- Notification ----
-app.use('/notifications', feedbackRoutes);
+app.use('/notifications', feedbackRoutes); // POST /feedback (before the /:id/read param route)
+app.use('/notifications', notificationsRoutes);
+
+// Spec E6: deactivating a provider cancels their pending dispense requests.
+// Composition root: the auth service exposes the hook, the transaction
+// service owns the implementation.
+setProviderDeactivatedHandler(cancelRequestsForDeactivatedProvider);
 
 app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 
@@ -105,8 +116,8 @@ app.listen(PORT, '0.0.0.0', () =>
   console.log(`Daana consolidated API running on port ${PORT}
   /auth/*           (auth + invitations + providers)
   /inventory/*      (drugs, locations, lots, units, items, settings, stats)
-  /transactions/*   (carts, reports, transaction log, checkout)
-  /notifications/*  (feedback)`),
+  /transactions/*   (carts, requests, reports, transaction log, checkout)
+  /notifications/*  (feedback, inbox)`),
 );
 
 export default app;

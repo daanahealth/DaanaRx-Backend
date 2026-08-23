@@ -21,11 +21,10 @@
 import { Router, Request, Response } from 'express';
 import { requireAuth, requireRole, denyRole, READ_ONLY_ROLES } from '../middleware/auth';
 import { supabaseServer } from '../utils/supabase';
-import {
-  assertTransition,
-  InvalidStatusTransitionError,
-} from '@daana-health/inventory-core';
+import { InvalidStatusTransitionError } from '@daana-health/inventory-core';
 import type { ItemStatus, TransactionAction } from '@daana-health/inventory-core';
+import { casItemStatus, handleTransitionError, logTransaction, UUID_RE } from '../utils/audit';
+import { sweepExpiredUnitsInRequests } from '../requests/service';
 
 const router = Router();
 
@@ -47,75 +46,6 @@ function isRestricted(user: any): boolean {
   return user?.userRole === 'restricted_user' || user?.userRole === 'restricted';
 }
 
-/**
- * Append a transactions-table row. Returns the inserted row or throws.
- * Centralised so every status change writes a uniform audit entry.
- */
-async function logTransaction(params: {
-  itemId: string;
-  action: TransactionAction;
-  actorId: string | null;
-  oldValue?: Record<string, unknown> | null;
-  newValue?: Record<string, unknown> | null;
-  reason?: string | null;
-  note?: string | null;
-}) {
-  const { itemId, action, actorId, oldValue, newValue, reason, note } = params;
-  const { data, error } = await supabaseServer
-    .from('transactions')
-    .insert({
-      item_id: itemId,
-      action,
-      actor_id: actorId,
-      old_value: oldValue ?? null,
-      new_value: newValue ?? null,
-      reason: reason ?? null,
-      note: note ?? null,
-    })
-    .select('*')
-    .single();
-  if (error) {
-    throw new Error(`Failed to log transaction: ${error.message}`);
-  }
-  return data;
-}
-
-/**
- * Conditional status flip. Returns the updated row if the status was still
- * `expectedFrom` at the moment of UPDATE, or null if the race was lost.
- *
- * This is the supabase-js equivalent of "UPDATE items SET status = ? WHERE
- * id = ? AND status = ? RETURNING *" — atomic in Postgres, single statement.
- * When the migration RPCs land this should move into a SECURITY DEFINER fn
- * with explicit SELECT ... FOR UPDATE; for now this pattern is sufficient
- * because Postgres locks the row for the duration of the UPDATE.
- */
-async function casItemStatus(
-  itemId: string,
-  expectedFrom: ItemStatus,
-  to: ItemStatus,
-  actorId: string | null,
-) {
-  // Validate the transition before touching the DB — saves a round trip and
-  // gives a clear 409 for impossible transitions.
-  assertTransition(expectedFrom, to);
-
-  const { data, error } = await supabaseServer
-    .from('items')
-    .update({
-      status: to,
-      last_edited_at: new Date().toISOString(),
-      last_edited_by: actorId,
-    })
-    .eq('id', itemId)
-    .eq('status', expectedFrom)
-    .select('*')
-    .maybeSingle();
-
-  if (error) throw new Error(`Failed to update item status: ${error.message}`);
-  return data;
-}
-
 async function getItem(itemId: string) {
   const { data, error } = await supabaseServer
     .from('items')
@@ -125,8 +55,6 @@ async function getItem(itemId: string) {
   if (error) throw new Error(`Failed to load item: ${error.message}`);
   return data;
 }
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function getCart(cartId: string) {
   // A non-UUID id can only ever be "not found". Querying anyway makes Postgres
@@ -149,18 +77,6 @@ async function getCartItems(cartId: string) {
     .eq('cart_id', cartId);
   if (error) throw new Error(`Failed to load cart items: ${error.message}`);
   return data || [];
-}
-
-function handleTransitionError(res: Response, err: unknown): boolean {
-  if (err instanceof InvalidStatusTransitionError) {
-    res.status(409).json({
-      error: `Invalid status transition: ${err.from} -> ${err.to}`,
-      from: err.from,
-      to: err.to,
-    });
-    return true;
-  }
-  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -863,8 +779,10 @@ router.post('/:id/reject', requireAuth, requireRole('superadmin'), async (req: R
  *   1. Select all carts with status IN ('active','pending_approval')
  *      AND expires_at < now().
  *   2. For each cart, return every reserved item to `active`.
- *   3. Log a transaction (action='edit', reason='cart_expired') per item.
+ *   3. Log a transaction (action='edit', reason='cart_expired',
+ *      actor_kind='system_expiry_sweep') per item.
  *   4. Mark cart.status='expired'.
+ *   5. Run the dispense-request unit-expiry sweep (spec E7).
  */
 export async function expireOldCarts(): Promise<{
   expiredCarts: number;
@@ -891,6 +809,7 @@ export async function expireOldCarts(): Promise<{
             itemId: ci.item_id,
             action: 'edit',
             actorId: null,
+            actorKind: 'system_expiry_sweep',
             oldValue: { status: fromStatus },
             newValue: { status: 'active' },
             reason: 'cart_expired',
@@ -908,6 +827,11 @@ export async function expireOldCarts(): Promise<{
       .eq('id', cart.id)
       .in('status', ['active', 'pending_approval']);
   }
+
+  // Spec E7: a unit that passed its expiry date while reserved by a pending
+  // dispense request auto-denies that request ("unit expired") and releases
+  // the other units. Same sweep cadence as cart expiry, so it lives here too.
+  await sweepExpiredUnitsInRequests();
 
   return {
     expiredCarts: (staleCarts || []).length,
