@@ -22,6 +22,9 @@ jobs:
       - name: Engine unit tests (inventory-core)
         run: npm run test:engine
 
+      - name: Route + lib unit tests (jest)
+        run: npm test
+
       # Parity with the daana-precommit-backend skill's lint gate. The repo ships
       # no ESLint config today; this runs ESLint when one is added and otherwise
       # relies on the strict consolidated tsc above.
