@@ -26,8 +26,9 @@ describe('lib/flags — defaults', () => {
       patient_ref_enabled: false,
       attestation_mode: 'none',
       request_ttl: 'end_of_day',
+      timezone: 'America/New_York',
     });
-    expect(FLAG_KEYS).toHaveLength(4);
+    expect(FLAG_KEYS).toHaveLength(5);
   });
 
   test('resolveFlags fills missing keys and survives garbage', () => {

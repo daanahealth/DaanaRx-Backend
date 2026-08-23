@@ -24,6 +24,11 @@ export interface ClinicFlags {
   attestation_mode: AttestationMode;
   /** Pending-request lifetime. */
   request_ttl: RequestTtl;
+  /**
+   * IANA zone used for 'end_of_day' request expiry (23:59:59 clinic-local).
+   * Defaults to America/New_York (the MASS clinic) when unset.
+   */
+  timezone: string;
 }
 
 export const DEFAULT_FLAGS: Readonly<ClinicFlags> = Object.freeze({
@@ -31,11 +36,22 @@ export const DEFAULT_FLAGS: Readonly<ClinicFlags> = Object.freeze({
   patient_ref_enabled: false,
   attestation_mode: 'none',
   request_ttl: 'end_of_day',
+  timezone: 'America/New_York',
 });
 
 export const FLAG_KEYS = Object.keys(DEFAULT_FLAGS) as ReadonlyArray<keyof ClinicFlags>;
 
 const MAX_TTL_HOURS = 168;
+
+function isValidTimezone(tz: unknown): tz is string {
+  if (typeof tz !== 'string' || tz.trim() === '') return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(new Date(0));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export type FlagsParseResult =
   | { ok: true; flags: Partial<ClinicFlags> }
@@ -87,6 +103,13 @@ export function parseFlagsPatch(input: unknown): FlagsParseResult {
       };
     }
     out.request_ttl = v as RequestTtl;
+  }
+  if ('timezone' in body) {
+    const v = body.timezone;
+    if (!isValidTimezone(v)) {
+      return { ok: false, error: 'timezone must be a valid IANA zone name (e.g. "America/New_York")' };
+    }
+    out.timezone = v;
   }
 
   return { ok: true, flags: out };
