@@ -19,7 +19,7 @@
 // are added, the atomic blocks below should be ported to a single RPC call.
 
 import { Router, Request, Response } from 'express';
-import { requireAuth, requireRole } from '../middleware/auth';
+import { requireAuth, requireRole, denyRole, READ_ONLY_ROLES } from '../middleware/auth';
 import { supabaseServer } from '../utils/supabase';
 import {
   assertTransition,
@@ -238,7 +238,8 @@ async function resolveCartIdParam(param: string, userId: string): Promise<string
  * calls this on cart-sidebar mount to discover an existing cart or seed
  * a fresh one, then chains POST /carts/current/items.
  */
-router.get('/current', requireAuth, async (req: Request, res: Response) => {
+// Auto-creates a cart row when none is open, so it is a mutation for gating purposes.
+router.get('/current', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const cart = await resolveCurrentCart(user.userId);
@@ -309,7 +310,7 @@ router.get('/', requireAuth, requireRole('superadmin'), async (req: Request, res
  * MUST be registered before POST /:id/items so Express does not treat
  * "current" as a cart id.
  */
-router.post('/current/items', requireAuth, async (req: Request, res: Response) => {
+router.post('/current/items', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const itemId: string | undefined = req.body?.item_id;
@@ -421,7 +422,7 @@ router.post('/current/items', requireAuth, async (req: Request, res: Response) =
  * POST /carts
  * Create an empty cart for the current user. Returns { id, status, expires_at }.
  */
-router.post('/', requireAuth, async (req: Request, res: Response) => {
+router.post('/', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const { data, error } = await supabaseServer
@@ -480,7 +481,7 @@ router.get('/:id', requireAuth, async (req: Request, res: Response) => {
  * `expired` when overriding) to `in_cart` (superadmin) or `pending_approval`
  * (restricted user). Touches cart.expires_at to now()+24h.
  */
-router.post('/:id/items', requireAuth, async (req: Request, res: Response) => {
+router.post('/:id/items', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const cartId = req.params.id;
@@ -613,7 +614,7 @@ router.post('/:id/items', requireAuth, async (req: Request, res: Response) => {
  * DELETE /carts/:id/items/:item_id
  * Remove an item from a cart, returning the unit to `active`.
  */
-router.delete('/:id/items/:item_id', requireAuth, async (req: Request, res: Response) => {
+router.delete('/:id/items/:item_id', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const { id: cartId, item_id: itemId } = req.params;
@@ -672,7 +673,7 @@ router.delete('/:id/items/:item_id', requireAuth, async (req: Request, res: Resp
  * Restricted user submits cart for superadmin review.
  * Sets cart.status='pending_approval', submitted_at=now().
  */
-router.post('/:id/submit', requireAuth, async (req: Request, res: Response) => {
+router.post('/:id/submit', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const cart = await getCart(await resolveCartIdParam(req.params.id, user.userId));

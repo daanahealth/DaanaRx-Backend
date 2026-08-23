@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyToken, extractToken } from '../utils/auth';
 import { supabaseServer } from '../utils/supabase';
+import { READ_ONLY_ROLES, READ_ONLY_DENIED_MESSAGE } from '../../../../lib/roles';
 
 async function getUserById(userId: string) {
   const { data: user } = await supabaseServer.from('users').select('*').eq('user_id', userId).single();
@@ -81,19 +82,23 @@ export function requireRole(...roles: string[]) {
  * `requireRole('admin','superadmin')` would silently lock existing staff out of
  * check-in. Denying only the new, intentionally read-only roles keeps every
  * current account working.
+ *
+ * Runs BEFORE the handler touches the database, so a denied role always gets a
+ * clean 403 — never a 500 from a half-executed mutation.
  */
 export function denyRole(...roles: string[]) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const user = (req as any).user;
     if (user && roles.includes(user.userRole)) {
-      res.status(403).json({
-        error: 'This account can browse inventory and request medications, but cannot modify stock.',
-      });
+      res.status(403).json({ error: READ_ONLY_DENIED_MESSAGE });
       return;
     }
     next();
   };
 }
 
-/** Roles that may read inventory and raise requests, but never mutate stock. */
-export const READ_ONLY_ROLES = ['provider'] as const;
+/**
+ * Roles that may read inventory and raise requests, but never mutate stock.
+ * Single source of truth lives in lib/roles.ts (shared by every service).
+ */
+export { READ_ONLY_ROLES };

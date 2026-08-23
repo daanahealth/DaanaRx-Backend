@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { requireAuth, requireRole } from '../middleware/auth';
+import { requireAuth, requireRole, denyRole, READ_ONLY_ROLES } from '../middleware/auth';
 import { supabaseServer } from '../utils/supabase';
 
 const router = Router();
@@ -100,7 +100,7 @@ router.get('/all', requireAuth, async (req: Request, res: Response) => {
 });
 
 // POST /checkout - check out single unit
-router.post('/checkout', requireAuth, async (req: Request, res: Response) => {
+router.post('/checkout', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const clinic = (req as any).clinic;
     const user = (req as any).user;
@@ -131,7 +131,7 @@ router.post('/checkout', requireAuth, async (req: Request, res: Response) => {
 });
 
 // POST /checkout/fefo
-router.post('/checkout/fefo', requireAuth, async (req: Request, res: Response) => {
+router.post('/checkout/fefo', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const clinic = (req as any).clinic;
     const user = (req as any).user;
@@ -196,7 +196,7 @@ router.post('/checkout/fefo', requireAuth, async (req: Request, res: Response) =
 });
 
 // POST /checkout/batch
-router.post('/checkout/batch', requireAuth, async (req: Request, res: Response) => {
+router.post('/checkout/batch', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const clinic = (req as any).clinic;
     const user = (req as any).user;
