@@ -2,6 +2,8 @@ import { Router, Request, Response } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { supabaseServer, supabaseAuth } from '../utils/supabase';
 import { generateToken } from '../utils/auth';
+import { parseProviderProfile } from '../../../../lib/provider';
+import { insertProviderProfile, loadAllowedSpecialties } from '../providers/profiles';
 
 const router = Router();
 
@@ -10,6 +12,7 @@ function formatInvitation(data: any) {
     invitationId: data.invitation_id, email: data.email, clinicId: data.clinic_id,
     invitedBy: data.invited_by, userRole: data.user_role, status: data.status,
     invitationToken: data.invitation_token,
+    providerProfile: data.provider_profile ?? undefined,
     createdAt: data.created_at, expiresAt: data.expires_at, acceptedAt: data.accepted_at,
     clinic: data.clinic ? {
       clinicId: data.clinic.clinic_id, name: data.clinic.name,
@@ -68,7 +71,20 @@ router.post('/', requireAuth, requireRole('admin', 'superadmin'), async (req: Re
     const invitedByUser = (req as any).user;
 
     if (!email || !userRole) return res.status(400).json({ error: 'email and userRole required' });
-    if (!['admin', 'employee'].includes(userRole)) return res.status(400).json({ error: 'userRole must be admin or employee' });
+    if (!['admin', 'employee', 'provider'].includes(userRole)) {
+      return res.status(400).json({ error: 'userRole must be admin, employee or provider' });
+    }
+    // Provider accounts are created by superadmins only, and must carry the
+    // profile fields so the account is complete the moment it is accepted.
+    let providerProfile: Record<string, string> | null = null;
+    if (userRole === 'provider') {
+      if (invitedByUser.userRole !== 'superadmin') {
+        return res.status(403).json({ error: 'Only a superadmin can invite providers' });
+      }
+      const parsed = parseProviderProfile(req.body, await loadAllowedSpecialties(clinic.clinicId));
+      if (parsed.ok === false) return res.status(400).json({ error: parsed.error });
+      providerProfile = { ...parsed.profile };
+    }
 
     // Check if user already in clinic
     const { data: existingUser } = await supabaseServer.from('users').select('user_id, email, clinic_ids').eq('email', email).single();
@@ -83,11 +99,13 @@ router.post('/', requireAuth, requireRole('admin', 'superadmin'), async (req: Re
       const { data: updated } = await supabaseServer.from('invitations').update({
         expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
         created_at: new Date().toISOString(),
+        user_role: userRole, provider_profile: providerProfile,
       }).eq('invitation_id', existing.invitation_id).select('*').single();
       invitation = updated;
     } else {
       const { data: created, error } = await supabaseServer.from('invitations').insert({
         email, clinic_id: clinic.clinicId, invited_by: invitedByUser.userId, user_role: userRole, status: 'invited',
+        provider_profile: providerProfile,
       }).select('*').single();
       if (error) throw new Error(error.message);
       invitation = created;
@@ -166,6 +184,11 @@ router.post('/accept', async (req: Request, res: Response) => {
     const { data: existingUser } = await supabaseServer.from('users').select('*').eq('email', invRow.email).single();
 
     let user: any;
+    if (existingUser && invRow.user_role === 'provider') {
+      // A provider is a single-clinic, read-only account. Attaching it to an
+      // existing staff login would silently widen that login's permissions.
+      return res.status(409).json({ error: 'A provider invitation cannot be accepted by an existing account' });
+    }
     if (existingUser) {
       const { error: signInError } = await supabaseAuth.auth.signInWithPassword({ email: invRow.email, password });
       if (signInError) throw new Error('Invalid password. Please use your existing account password.');
@@ -187,6 +210,12 @@ router.post('/accept', async (req: Request, res: Response) => {
       }
       user = newUser;
       await supabaseServer.rpc('add_user_to_clinic', { p_user_id: authData.user.id, p_clinic_id: clinicId });
+
+      if (invRow.user_role === 'provider') {
+        const parsed = parseProviderProfile(invRow.provider_profile, await loadAllowedSpecialties(clinicId));
+        if (parsed.ok === false) throw new Error(`Invitation is missing a valid provider profile: ${parsed.error}`);
+        await insertProviderProfile(authData.user.id, parsed.profile);
+      }
     }
 
     await supabaseServer.from('invitations').update({ status: 'accepted', accepted_at: new Date().toISOString() }).eq('invitation_id', invRow.invitation_id);
