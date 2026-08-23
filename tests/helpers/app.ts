@@ -42,8 +42,12 @@ export function buildApp() {
   const settingsRoutes = require('../../services/inventory/src/routes/settings').default;
   const transactionRoutes = require('../../services/transaction/src/routes/transactions').default;
   const cartsRoutes = require('../../services/transaction/src/routes/carts').default;
+  const requestsRoutes = require('../../services/transaction/src/routes/requests').default;
+  const { cancelRequestsForDeactivatedProvider } = require('../../services/transaction/src/requests/service');
+  const { setProviderDeactivatedHandler } = require('../../services/auth/src/providers/hooks');
   const reports = require('../../services/transaction/src/routes/reports');
   const feedbackRoutes = require('../../services/notification/src/routes/feedback').default;
+  const notificationsRoutes = require('../../services/notification/src/routes/notifications').default;
   /* eslint-enable @typescript-eslint/no-var-requires */
 
   const app = express();
@@ -64,11 +68,14 @@ export function buildApp() {
   app.use('/inventory', statsRoutes);
 
   app.use('/transactions/carts', cartsRoutes);
+  app.use('/transactions/requests', requestsRoutes);
   app.use('/transactions/reports', reports.default);
   app.use('/transactions/transactions', reports.transactionLogRoutes);
   app.use('/transactions', transactionRoutes);
 
   app.use('/notifications', feedbackRoutes);
+  app.use('/notifications', notificationsRoutes);
+  setProviderDeactivatedHandler(cancelRequestsForDeactivatedProvider);
 
   app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
   return app;
