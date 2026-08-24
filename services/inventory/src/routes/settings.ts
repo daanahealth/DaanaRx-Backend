@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requireRole, denyRole, READ_ONLY_ROLES } from '../middleware/auth';
 import { supabaseServer } from '../utils/supabase';
+import { DEFAULT_FLAGS, mergeFlags, parseFlagsPatch, resolveFlags } from '../../../../lib/flags';
 
 const router = Router();
 
@@ -66,7 +67,7 @@ router.get('/classification', requireAuth, async (req: Request, res: Response) =
  * PATCH /settings/classification  { entries: ClassificationEntry[] }
  * Upserts the clinic's classification overrides. Returns { entries }.
  */
-router.patch('/classification', requireAuth, async (req: Request, res: Response) => {
+router.patch('/classification', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const clinicId = clinicIdFrom(req);
     if (!clinicId) return res.status(400).json({ error: 'No active clinic for this user' });
@@ -82,6 +83,61 @@ router.patch('/classification', requireAuth, async (req: Request, res: Response)
       );
     if (error) return res.status(500).json({ error: error.message });
     return res.json({ entries });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /settings/flags
+ * Provider Role v1 feature flags for the caller's clinic. Any authenticated
+ * role may read them — the UI decides what to render from these. Missing or
+ * malformed stored values resolve to DEFAULT_FLAGS (everything off).
+ */
+router.get('/flags', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const clinicId = clinicIdFrom(req);
+    if (!clinicId) return res.json({ flags: { ...DEFAULT_FLAGS } });
+    const { data, error } = await supabaseServer
+      .from('clinic_settings')
+      .select('flags')
+      .eq('clinic_id', clinicId)
+      .maybeSingle();
+    if (error) return res.status(500).json({ error: error.message });
+    return res.json({ flags: resolveFlags(data?.flags) });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * PATCH /settings/flags  { <flag>: value, ... }   (superadmin only)
+ * Partial update, validated by lib/flags.ts. Unknown keys and mistyped values
+ * are rejected with 400. Returns the full resolved { flags }.
+ */
+router.patch('/flags', requireAuth, requireRole('superadmin'), async (req: Request, res: Response) => {
+  try {
+    const clinicId = clinicIdFrom(req);
+    if (!clinicId) return res.status(400).json({ error: 'No active clinic for this user' });
+    const parsed = parseFlagsPatch(req.body);
+    if (parsed.ok === false) return res.status(400).json({ error: parsed.error });
+
+    const { data: existing, error: readError } = await supabaseServer
+      .from('clinic_settings')
+      .select('flags')
+      .eq('clinic_id', clinicId)
+      .maybeSingle();
+    if (readError) return res.status(500).json({ error: readError.message });
+
+    const flags = mergeFlags(resolveFlags(existing?.flags), parsed.flags);
+    const { error } = await supabaseServer
+      .from('clinic_settings')
+      .upsert(
+        { clinic_id: clinicId, flags, updated_at: new Date().toISOString() },
+        { onConflict: 'clinic_id' },
+      );
+    if (error) return res.status(500).json({ error: error.message });
+    return res.json({ flags });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

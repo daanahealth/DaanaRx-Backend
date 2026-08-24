@@ -26,6 +26,7 @@ import { authMiddleware } from '../services/auth/src/middleware/auth';
 // Auth
 import authRoutes from '../services/auth/src/routes/auth';
 import invitationRoutes from '../services/auth/src/routes/invitations';
+import providerRoutes from '../services/auth/src/routes/providers';
 // Inventory
 import drugRoutes from '../services/inventory/src/routes/drugs';
 import locationRoutes from '../services/inventory/src/routes/locations';
@@ -76,6 +77,7 @@ app.get('/warmup', (_req, res) =>
 
 // ---- Auth (more-specific /auth/invitations before /auth) ----
 app.use('/auth/invitations', invitationRoutes);
+app.use('/auth/providers', providerRoutes);
 app.use('/auth', authRoutes);
 
 // ---- Inventory (specific routers before the root statsRoutes) ----
@@ -101,7 +103,7 @@ app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 
 app.listen(PORT, '0.0.0.0', () =>
   console.log(`Daana consolidated API running on port ${PORT}
-  /auth/*           (auth + invitations)
+  /auth/*           (auth + invitations + providers)
   /inventory/*      (drugs, locations, lots, units, items, settings, stats)
   /transactions/*   (carts, reports, transaction log, checkout)
   /notifications/*  (feedback)`),
