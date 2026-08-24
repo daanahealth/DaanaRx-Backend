@@ -21,15 +21,37 @@
 // This module has NO supabase / express imports so it can be unit-tested with
 // node:test + ts-node without a database.
 
-export const AVAILABLE_STATUS = 'active';
+// Medication identity (key encoding / normalization) and the dispensable
+// availability predicate are SHARED with the dispense-request lane via
+// lib/medication-key.ts. A provider requests a medication by `key`, and the
+// request service resolves that key back to item rows — so both lanes must
+// derive keys and availability identically. Do not re-implement them here.
+import {
+  AVAILABLE_STATUS,
+  formatDose,
+  identityFromKey,
+  identityOf,
+  isDispensable,
+  keyFromIdentity,
+  normalizeText as norm,
+  quantityOf,
+  todayISO,
+  type MedicationItemRow,
+} from '../../../../lib/medication-key';
+
+export {
+  AVAILABLE_STATUS,
+  formatDose,
+  identityFromKey,
+  identityOf,
+  isDispensable,
+  keyFromIdentity,
+  quantityOf,
+  todayISO,
+};
 
 /** The subset of an `items` row this module needs (schema 002). */
-export interface ProviderItemRow {
-  status: string;
-  expiry_date: string | null; // ISO date (YYYY-MM-DD)
-  created_at?: string | null;
-  attributes: Record<string, unknown> | null;
-}
+export type ProviderItemRow = MedicationItemRow;
 
 export interface MedicationCard {
   /** Stable, opaque, URL-safe group key. Derived from the normalized identity. */
@@ -61,72 +83,9 @@ export interface MedicationDetail extends MedicationCard {
 
 export type MedicationSort = 'quantity' | 'name' | 'expiry';
 
-// ---------------------------------------------------------------------------
-// Normalization / keys
-// ---------------------------------------------------------------------------
-
 function str(v: unknown): string {
   if (v === null || v === undefined) return '';
   return String(v).trim();
-}
-
-function norm(v: unknown): string {
-  return str(v).toLowerCase().replace(/\s+/g, ' ');
-}
-
-/** Human-readable dose: "500 mg". Handles dosage that already embeds the unit. */
-export function formatDose(attrs: Record<string, unknown>): string {
-  const dosage = str(attrs.dosage);
-  const unit = str(attrs.unit);
-  if (!dosage) return unit;
-  if (!unit || dosage.toLowerCase().endsWith(unit.toLowerCase())) return dosage;
-  return `${dosage} ${unit}`;
-}
-
-/** Normalized identity tuple used for grouping: (name, dose, form). */
-export function identityOf(attrs: Record<string, unknown>): string {
-  return [norm(attrs.medication_name), norm(formatDose(attrs)), norm(attrs.form)].join('|');
-}
-
-/** Opaque URL-safe key (base64url of the identity). Stable across requests. */
-export function keyFromIdentity(identity: string): string {
-  return Buffer.from(identity, 'utf8').toString('base64url');
-}
-
-export function identityFromKey(key: string): string | null {
-  try {
-    const decoded = Buffer.from(key, 'base64url').toString('utf8');
-    // Round-trip check rejects garbage keys.
-    if (Buffer.from(decoded, 'utf8').toString('base64url') !== key) return null;
-    return decoded;
-  } catch {
-    return null;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Availability
-// ---------------------------------------------------------------------------
-
-export function quantityOf(attrs: Record<string, unknown> | null): number {
-  const raw = attrs?.quantity;
-  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.floor(n));
-}
-
-/** ISO date (YYYY-MM-DD) for "today" in UTC — same convention as stats.ts. */
-export function todayISO(now: Date = new Date()): string {
-  return now.toISOString().slice(0, 10);
-}
-
-/** True iff the item can be dispensed right now (see header for the rule). */
-export function isDispensable(row: ProviderItemRow, today: string): boolean {
-  if (row.status !== AVAILABLE_STATUS) return false;
-  if (quantityOf(row.attributes) <= 0) return false;
-  if (!row.expiry_date) return false;
-  // ISO date strings compare lexicographically.
-  return row.expiry_date.slice(0, 10) >= today;
 }
 
 // ---------------------------------------------------------------------------
