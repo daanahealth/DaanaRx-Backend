@@ -26,6 +26,7 @@ import { authMiddleware } from '../services/auth/src/middleware/auth';
 // Auth
 import authRoutes from '../services/auth/src/routes/auth';
 import invitationRoutes from '../services/auth/src/routes/invitations';
+import providerRoutes from '../services/auth/src/routes/providers';
 // Inventory
 import drugRoutes from '../services/inventory/src/routes/drugs';
 import locationRoutes from '../services/inventory/src/routes/locations';
@@ -35,12 +36,18 @@ import statsRoutes from '../services/inventory/src/routes/stats';
 import itemRoutes from '../services/inventory/src/routes/items';
 import itemsNextCodeRoutes from '../services/inventory/src/routes/items-next-code';
 import settingsRoutes from '../services/inventory/src/routes/settings';
+import providerMedicationRoutes from '../services/inventory/src/routes/provider';
 // Transaction
 import transactionRoutes from '../services/transaction/src/routes/transactions';
 import cartsRoutes from '../services/transaction/src/routes/carts';
+import requestsRoutes from '../services/transaction/src/routes/requests';
+import { cancelRequestsForDeactivatedProvider } from '../services/transaction/src/requests/service';
+import { setProviderDeactivatedHandler } from '../services/auth/src/providers/hooks';
+import { startSweepInterval } from '../services/transaction/src/requests/sweep';
 import reportsRoutes, { transactionLogRoutes } from '../services/transaction/src/routes/reports';
 // Notification
 import feedbackRoutes from '../services/notification/src/routes/feedback';
+import notificationsRoutes from '../services/notification/src/routes/notifications';
 
 // Make any boot failure loud and fast (instead of a silent port-scan timeout).
 process.on('uncaughtException', (err) => {
@@ -76,6 +83,7 @@ app.get('/warmup', (_req, res) =>
 
 // ---- Auth (more-specific /auth/invitations before /auth) ----
 app.use('/auth/invitations', invitationRoutes);
+app.use('/auth/providers', providerRoutes);
 app.use('/auth', authRoutes);
 
 // ---- Inventory (specific routers before the root statsRoutes) ----
@@ -86,25 +94,36 @@ app.use('/inventory/units', unitRoutes);
 app.use('/inventory/items', itemsNextCodeRoutes); // /items/next-code before itemRoutes' /:id
 app.use('/inventory/items', itemRoutes);
 app.use('/inventory/settings', settingsRoutes);
+app.use('/inventory/provider', providerMedicationRoutes); // read-only medication-level aggregation
 app.use('/inventory', statsRoutes); // /stats, /expiry/*
 
 // ---- Transaction (specific prefixes before the root transactionRoutes) ----
 app.use('/transactions/carts', cartsRoutes);
+app.use('/transactions/requests', requestsRoutes);
 app.use('/transactions/reports', reportsRoutes);
 app.use('/transactions/transactions', transactionLogRoutes);
 app.use('/transactions', transactionRoutes); // /, /all, /checkout, /:id
 
 // ---- Notification ----
-app.use('/notifications', feedbackRoutes);
+app.use('/notifications', feedbackRoutes); // POST /feedback (before the /:id/read param route)
+app.use('/notifications', notificationsRoutes);
+
+// Spec E6: deactivating a provider cancels their pending dispense requests.
+// Composition root: the auth service exposes the hook, the transaction
+// service owns the implementation.
+setProviderDeactivatedHandler(cancelRequestsForDeactivatedProvider);
 
 app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 
+// Dispense-request TTL sweep: lazy on read + best-effort interval; no cron.
+startSweepInterval();
+
 app.listen(PORT, '0.0.0.0', () =>
   console.log(`Daana consolidated API running on port ${PORT}
-  /auth/*           (auth + invitations)
-  /inventory/*      (drugs, locations, lots, units, items, settings, stats)
-  /transactions/*   (carts, reports, transaction log, checkout)
-  /notifications/*  (feedback)`),
+  /auth/*           (auth + invitations + providers)
+  /inventory/*      (drugs, locations, lots, units, items, settings, provider, stats)
+  /transactions/*   (carts, requests, reports, transaction log, checkout)
+  /notifications/*  (feedback, inbox)`),
 );
 
 export default app;

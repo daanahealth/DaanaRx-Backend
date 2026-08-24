@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { requireAuth, requireRole } from '../middleware/auth';
+import { requireAuth, requireRole, denyRole, READ_ONLY_ROLES } from '../middleware/auth';
 import { supabaseServer } from '../utils/supabase';
 import { generateQRCode, parseDosage } from '../utils/qrCode';
 
@@ -303,7 +303,7 @@ router.get('/:id', requireAuth, async (req: Request, res: Response) => {
 });
 
 // POST /units
-router.post('/', requireAuth, async (req: Request, res: Response) => {
+router.post('/', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const clinic = (req as any).clinic;
     const user = (req as any).user;
@@ -359,7 +359,7 @@ router.put('/:id', requireAuth, requireRole('superadmin'), async (req: Request, 
 });
 
 // POST /units/batch
-router.post('/batch', requireAuth, async (req: Request, res: Response) => {
+router.post('/batch', requireAuth, denyRole(...READ_ONLY_ROLES), async (req: Request, res: Response) => {
   try {
     const clinic = (req as any).clinic;
     const user = (req as any).user;

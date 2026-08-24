@@ -1,11 +1,11 @@
 {
   "name": "daanarx-transaction-service",
   "version": "1.0.0",
-  "main": "dist/index.js",
+  "main": "dist/services/transaction/src/index.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/services/transaction/src/index.js"
   },
   "dependencies": {
     "@daana-health/inventory-core": "file:../../vendor/inventory-core",

@@ -2,6 +2,14 @@ import { Router, Request, Response } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { supabaseServer, supabaseAuth } from '../utils/supabase';
 import { generateToken } from '../utils/auth';
+import { isUserRole } from '../../../../lib/roles';
+import { parseProviderProfile } from '../../../../lib/provider';
+import {
+  insertProviderProfile,
+  loadAllowedSpecialties,
+  loadProviderProfile,
+  loadProviderProfiles,
+} from '../providers/profiles';
 
 const router = Router();
 
@@ -72,6 +80,13 @@ router.post('/signin', async (req: Request, res: Response) => {
     const { data: user, error: userError } = await supabaseServer.from('users').select('*').eq('user_id', authData.user.id).single();
     if (userError || !user) throw new Error('User record not found');
 
+    // Deactivated providers cannot sign in (spec E6). Existing tokens expire
+    // naturally (2h); the request lane also cancels their pending requests.
+    if (user.user_role === 'provider') {
+      const profile = await loadProviderProfile(user.user_id);
+      if (profile && !profile.active) throw new Error('This provider account has been deactivated');
+    }
+
     const effectiveClinicId = user.active_clinic_id || user.clinic_id;
     const { data: clinic, error: clinicError } = await supabaseServer.from('clinics').select('*').eq('clinic_id', effectiveClinicId).single();
     if (clinicError || !clinic) throw new Error('Clinic not found');
@@ -121,7 +136,8 @@ router.get('/me', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const clinic = (req as any).clinic;
-    res.json({ user, clinic });
+    const providerProfile = user?.userRole === 'provider' ? await loadProviderProfile(user.userId) : null;
+    res.json({ user, clinic, ...(providerProfile ? { providerProfile } : {}) });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -145,7 +161,10 @@ router.get('/users', requireAuth, requireRole('admin', 'superadmin'), async (req
     const clinic = (req as any).clinic;
     const { data: users, error } = await supabaseServer.from('users').select('*').eq('clinic_id', clinic.clinicId).order('created_at', { ascending: false });
     if (error) throw new Error(error.message);
-    res.json(users.map(formatUser));
+    const profiles = await loadProviderProfiles(
+      users.filter((u: any) => u.user_role === 'provider').map((u: any) => u.user_id),
+    );
+    res.json(users.map((u: any) => ({ ...formatUser(u), providerProfile: profiles.get(u.user_id) ?? null })));
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -262,12 +281,21 @@ router.post('/clinic/switch', requireAuth, async (req: Request, res: Response) =
   }
 });
 
-// Legacy invite endpoint (kept for backwards compat)
+// Direct user creation (superadmin). Also the ONLY way to create a provider
+// account: pass userRole 'provider' plus fullName / credential / specialty.
 router.post('/invite', requireAuth, requireRole('superadmin'), async (req: Request, res: Response) => {
   try {
     const clinic = (req as any).clinic;
     const { email, username, userRole } = req.body;
     if (!email || !username || !userRole) return res.status(400).json({ error: 'email, username, userRole required' });
+    if (!isUserRole(userRole) || userRole === 'superadmin') {
+      return res.status(400).json({ error: 'userRole must be admin, employee or provider' });
+    }
+    let providerProfile: ReturnType<typeof parseProviderProfile> | null = null;
+    if (userRole === 'provider') {
+      providerProfile = parseProviderProfile(req.body, await loadAllowedSpecialties(clinic.clinicId));
+      if (providerProfile.ok === false) return res.status(400).json({ error: providerProfile.error });
+    }
 
     const tempPassword = Math.random().toString(36).slice(-12);
     const { data: authData, error: authError } = await supabaseServer.auth.admin.createUser({ email, password: tempPassword, email_confirm: true });
@@ -279,6 +307,10 @@ router.post('/invite', requireAuth, requireRole('superadmin'), async (req: Reque
         user_id: userId, username, email, clinic_id: clinic.clinicId, user_role: userRole,
       }).select().single();
       if (userError || !user) throw new Error(`Failed to create user record: ${userError?.message}`);
+      if (providerProfile && providerProfile.ok) {
+        const profile = await insertProviderProfile(userId, providerProfile.profile);
+        return res.json({ ...formatUser(user), providerProfile: profile });
+      }
       res.json(formatUser(user));
     } catch (err) {
       await supabaseServer.auth.admin.deleteUser(userId);

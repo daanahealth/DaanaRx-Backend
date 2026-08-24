@@ -12,6 +12,7 @@ import itemRoutes from './routes/items';
 // so /items/next-code matches here instead of itemRoutes' GET /:id catch-all.
 import itemsNextCodeRoutes from './routes/items-next-code';
 import settingsRoutes from './routes/settings';
+import providerRoutes from './routes/provider';
 
 dotenv.config();
 
@@ -37,6 +38,7 @@ app.use('/units', unitRoutes);
 app.use('/items', itemsNextCodeRoutes);
 app.use('/items', itemRoutes);
 app.use('/settings', settingsRoutes);
+app.use('/provider', providerRoutes);
 app.use('/', statsRoutes);
 app.listen(PORT, () => console.log(`Inventory service running on port ${PORT}`));
 

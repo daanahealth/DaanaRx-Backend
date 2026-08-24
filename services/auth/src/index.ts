@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import { authMiddleware } from './middleware/auth';
 import authRoutes from './routes/auth';
 import invitationRoutes from './routes/invitations';
+import providerRoutes from './routes/providers';
 
 dotenv.config();
 
@@ -24,6 +25,7 @@ app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'auth' }));
 
 app.use('/', authRoutes);
 app.use('/invitations', invitationRoutes);
+app.use('/providers', providerRoutes);
 
 app.listen(PORT, () => console.log(`Auth service running on port ${PORT}`));
 
