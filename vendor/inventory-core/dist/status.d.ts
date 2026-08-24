@@ -13,9 +13,22 @@ export declare const allowedTransitions: Readonly<Record<ItemStatus, readonly It
  */
 export declare function isActiveStatus(s: ItemStatus): boolean;
 /**
- * True for statuses that mean the item is no longer in the bin (or never will be).
+ * Transaction reason recorded when a dispensed unit is returned to the shelf
+ * (`checked_out -> active`). Provider Role v1 spec §7.3 (no-show / Return to
+ * Shelf), acceptance test T7.
+ */
+export declare const UNIT_RETURNED_REASON: "unit_returned";
+/**
+ * True for statuses with no outgoing transitions. Only `removed` qualifies:
+ * `checked_out` is recoverable via return to shelf (see UNIT_RETURNED_REASON).
+ * Use isOutOfBinStatus() if you need "not physically in the bin".
  */
 export declare function isTerminalStatus(s: ItemStatus): boolean;
+/**
+ * True for statuses that mean the item is not currently in the bin
+ * (dispensed or soft-deleted). Formerly the meaning of isTerminalStatus().
+ */
+export declare function isOutOfBinStatus(s: ItemStatus): boolean;
 /**
  * True if the unit is available to a restricted user's search.
  * Only "active" qualifies — in_cart/pending_approval are hidden, expired flagged.
