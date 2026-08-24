@@ -646,11 +646,14 @@ export async function fulfillRequest(request: RequestRow, actorId: string, now =
  * unchecked UPDATE we compensate with two legal, audited edges per unit:
  *
  *   1. `checked_out -> active`  — the 0.0.2 return-to-shelf edge, logged as
- *      `unit_returned` with reason `fulfil_rollback` so the audit trail shows
- *      the unit was never really dispensed;
+ *      `unit_returned` with reason FULFIL_ROLLBACK_REASON so the audit trail
+ *      shows the unit was never really dispensed;
  *   2. `active -> pending_approval` — re-reserve it (logged `request_created`,
- *      reason `fulfil_rollback`) so the request stays `pending` with its units
- *      intact and can be retried.
+ *      same reason) so the request stays `pending` with its units intact and
+ *      can be retried.
+ *
+ * `transactions.reason` is shown verbatim as the Reason column in the frontend
+ * log / CSV export, so the reason reads as prose rather than a machine tag.
  *
  * If step 2 loses a race (another request grabbed the unit while it was
  * briefly `active`), the unit is left where it is, its join row is marked
@@ -658,6 +661,9 @@ export async function fulfillRequest(request: RequestRow, actorId: string, now =
  * will then refuse with MSG_INTEGRITY exactly as today, rather than silently
  * dispensing a unit that now belongs to someone else.
  */
+/** Prose because `transactions.reason` is a human-facing column (see rollbackFulfil). */
+const FULFIL_ROLLBACK_REASON = 'fulfil rolled back';
+
 async function rollbackFulfil(
   request: RequestRow,
   provider: ProviderIdentity | undefined,
@@ -682,7 +688,7 @@ async function rollbackFulfil(
       actorKind: 'user',
       oldValue: { status: 'checked_out' },
       newValue: { status: 'active', ...requestPayload(request, provider), unit_code: item?.unit_code ?? null, location_id: item?.location_id ?? null },
-      reason: 'fulfil_rollback',
+      reason: FULFIL_ROLLBACK_REASON,
       note: `fulfilment of request ${request.id} rolled back`,
     });
     const reserved = await casItemStatus(id, 'active', 'pending_approval', actorId);
@@ -697,7 +703,7 @@ async function rollbackFulfil(
       actorKind: 'user',
       oldValue: { status: 'active' },
       newValue: { status: 'pending_approval', ...requestPayload(request, provider), unit_code: item?.unit_code ?? null },
-      reason: 'fulfil_rollback',
+      reason: FULFIL_ROLLBACK_REASON,
       note: `re-reserved after rolled-back fulfilment of request ${request.id}`,
     });
   }
@@ -735,8 +741,11 @@ async function returnUnits(
       actorKind: 'user',
       oldValue: { status: 'checked_out' },
       newValue: { status: 'active', ...requestPayload(request, provider), unit_code: item.unit_code, location_id: item.location_id },
-      reason: UNIT_RETURNED_REASON,
-      note: `${reason} (returned from request ${request.id})`,
+      // `reason` is rendered verbatim as the human-readable Reason column in the
+      // frontend transaction log / CSV export, so it stays the superadmin's text;
+      // the engine constant rides in the note (the `action` column already says it).
+      reason,
+      note: `${UNIT_RETURNED_REASON}: returned from request ${request.id}`,
     });
   }
   return returned;

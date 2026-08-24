@@ -427,8 +427,8 @@ describe('T4: fulfil', () => {
     expect(db.tables.dispense_request_units.find((j) => j.item_id === ITEM(1))!.released).toBe(false);
     const returned = tx().filter((t) => t.action === 'unit_returned');
     expect(returned).toHaveLength(1);
-    expect(returned[0]).toMatchObject({ item_id: ITEM(1), actor_id: SUPER, actor_kind: 'user', reason: 'fulfil_rollback', old_value: { status: 'checked_out' }, new_value: expect.objectContaining({ status: 'active', request_id: id }) });
-    const rereserved = tx().filter((t) => t.action === 'request_created' && t.reason === 'fulfil_rollback');
+    expect(returned[0]).toMatchObject({ item_id: ITEM(1), actor_id: SUPER, actor_kind: 'user', reason: 'fulfil rolled back', old_value: { status: 'checked_out' }, new_value: expect.objectContaining({ status: 'active', request_id: id }) });
+    const rereserved = tx().filter((t) => t.action === 'request_created' && t.reason === 'fulfil rolled back');
     expect(rereserved).toHaveLength(1);
     expect(rereserved[0]).toMatchObject({ item_id: ITEM(1), old_value: { status: 'active' }, new_value: expect.objectContaining({ status: 'pending_approval', request_id: id }) });
     expect(tx().filter((t) => t.action === 'request_fulfilled')).toHaveLength(0);
@@ -453,8 +453,8 @@ describe('T4: fulfil', () => {
     expect(itemById(ITEM(1)).status).toBe('in_cart'); // left where the competing writer put it
     expect(db.tables.dispense_request_units.find((j) => j.item_id === ITEM(1))!.released).toBe(true);
     expect(reqRows()[0].status).toBe('pending');
-    expect(tx().filter((t) => t.action === 'unit_returned' && t.reason === 'fulfil_rollback')).toHaveLength(1);
-    expect(tx().filter((t) => t.action === 'request_created' && t.reason === 'fulfil_rollback')).toHaveLength(0);
+    expect(tx().filter((t) => t.action === 'unit_returned' && t.reason === 'fulfil rolled back')).toHaveLength(1);
+    expect(tx().filter((t) => t.action === 'request_created' && t.reason === 'fulfil rolled back')).toHaveLength(0);
     // the next fulfil attempt refuses on integrity instead of dispensing someone else's unit
     const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const again = await request(app).post(`/transactions/requests/${id}/fulfill`).set(asSuper);
@@ -499,10 +499,10 @@ describe('T7 / E4: return', () => {
     }
     const logs = tx().filter((t) => t.action === 'unit_returned');
     expect(logs).toHaveLength(2);
-    // reason is inventory-core's UNIT_RETURNED_REASON (the checked checked_out -> active edge); the human reason rides in the note
-    expect(logs[0]).toMatchObject({ actor_id: SUPER, actor_kind: 'user', reason: 'unit_returned', old_value: { status: 'checked_out' } });
+    // `reason` stays the human text (it is the frontend log's Reason column); the engine constant rides in the note
+    expect(logs[0]).toMatchObject({ actor_id: SUPER, actor_kind: 'user', reason: 'patient declined', old_value: { status: 'checked_out' } });
     expect(logs[0].new_value).toMatchObject({ status: 'active', request_id: id, provider_name: 'Dr Jones' });
-    expect(logs[0].note).toContain('patient declined');
+    expect(logs[0].note).toContain('unit_returned');
     expect(logs[0].note).toContain(id);
     // returning again -> nothing left
     expect((await request(app).post(`/transactions/requests/${id}/return`).set(asSuper).send({ reason: 'x' })).status).toBe(409);
@@ -518,7 +518,7 @@ describe('T7 / E4: return', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ requestId: id, itemId: ITEM(1) });
     expect(itemById(ITEM(1)).status).toBe('active');
-    expect(tx().find((t) => t.action === 'unit_returned')).toMatchObject({ item_id: ITEM(1), reason: 'unit_returned', note: expect.stringContaining('wrong patient') });
+    expect(tx().find((t) => t.action === 'unit_returned')).toMatchObject({ item_id: ITEM(1), reason: 'wrong patient' });
     expect((await request(app).post('/transactions/requests/return-unit').set(asSuper).send({ itemId: ITEM(2), reason: 'x' })).status).toBe(404);
   });
 });
