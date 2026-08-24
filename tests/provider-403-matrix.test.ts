@@ -52,6 +52,14 @@ export const MUTATING_ROUTES: Route[] = [
   { method: 'post', path: '/transactions/checkout/fefo', body: {} },
   { method: 'post', path: '/transactions/checkout/batch', body: {} },
   { method: 'put', path: `/transactions/${ID}`, body: {} },
+  // ---- transaction: dispense-request queue (superadmin side) ----
+  { method: 'get', path: '/transactions/requests', note: 'queue exposes unit codes + locations' },
+  { method: 'get', path: '/transactions/requests/count' },
+  { method: 'post', path: `/transactions/requests/${ID}/fulfill`, body: {} },
+  { method: 'post', path: `/transactions/requests/${ID}/deny`, body: { reason: 'x' } },
+  { method: 'post', path: `/transactions/requests/${ID}/return`, body: { reason: 'x' } },
+  { method: 'post', path: '/transactions/requests/return-unit', body: { itemId: ID, reason: 'x' } },
+  { method: 'post', path: '/transactions/requests/expire', body: {} },
   // ---- auth: clinic / users / invites ----
   { method: 'post', path: '/auth/clinic', body: {} },
   { method: 'put', path: '/auth/clinic', body: {} },

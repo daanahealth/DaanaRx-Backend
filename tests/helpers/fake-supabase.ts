@@ -1,6 +1,6 @@
 // Minimal in-memory stand-in for the supabase-js query builder, covering the
 // chains the auth/settings routes use:
-//   from(t).select(c).eq(k,v).in(k,vs).order().maybeSingle()/single()/await
+//   from(t).select(c).eq/neq/in/lt/lte/gt/gte/is(k,v).order().range().limit().maybeSingle()/single()/await
 //   from(t).insert(row).select().single()
 //   from(t).update(row).eq(k,v).select().single()
 //   from(t).upsert(row, { onConflict })
@@ -8,6 +8,13 @@
 // observable rows a route writes — not a SQL engine.
 
 export type Row = Record<string, any>;
+
+let uuidSeq = 0;
+/** Deterministic, uuid-shaped ids (routes 404 on non-uuid path params). */
+export function fakeUuid(n?: number): string {
+  const v = n ?? ++uuidSeq;
+  return `00000000-0000-4000-8000-${String((uuidSeq += 1) * 100000 + v).padStart(12, '0')}`;
+}
 
 export class FakeSupabase {
   tables: Record<string, Row[]> = {};
@@ -43,7 +50,7 @@ export class FakeSupabase {
   };
 }
 
-type Filter = { op: 'eq' | 'in' | 'lt'; col: string; val: any };
+type Filter = { op: 'eq' | 'neq' | 'in' | 'lt' | 'lte' | 'gt' | 'gte' | 'is'; col: string; val: any };
 
 class FakeQuery implements PromiseLike<{ data: any; error: any }> {
   private filters: Filter[] = [];
@@ -64,6 +71,11 @@ class FakeQuery implements PromiseLike<{ data: any; error: any }> {
   eq(col: string, val: any): this { this.filters.push({ op: 'eq', col, val }); return this; }
   in(col: string, val: any[]): this { this.filters.push({ op: 'in', col, val }); return this; }
   lt(col: string, val: any): this { this.filters.push({ op: 'lt', col, val }); return this; }
+  lte(col: string, val: any): this { this.filters.push({ op: 'lte', col, val }); return this; }
+  gt(col: string, val: any): this { this.filters.push({ op: 'gt', col, val }); return this; }
+  gte(col: string, val: any): this { this.filters.push({ op: 'gte', col, val }); return this; }
+  neq(col: string, val: any): this { this.filters.push({ op: 'neq', col, val }); return this; }
+  is(col: string, val: any): this { this.filters.push({ op: 'is', col, val }); return this; }
   order(): this { return this; }
   range(): this { return this; }
   limit(): this { return this; }
@@ -81,6 +93,11 @@ class FakeQuery implements PromiseLike<{ data: any; error: any }> {
     return this.filters.every((f) => {
       if (f.op === 'eq') return row[f.col] === f.val;
       if (f.op === 'in') return (f.val as any[]).includes(row[f.col]);
+      if (f.op === 'neq') return row[f.col] !== f.val;
+      if (f.op === 'is') return f.val === null ? row[f.col] === null || row[f.col] === undefined : row[f.col] === f.val;
+      if (f.op === 'lte') return row[f.col] <= f.val;
+      if (f.op === 'gt') return row[f.col] > f.val;
+      if (f.op === 'gte') return row[f.col] >= f.val;
       return row[f.col] < f.val;
     });
   }
@@ -101,7 +118,7 @@ class FakeQuery implements PromiseLike<{ data: any; error: any }> {
     const rows = this.db.tables[this.table];
     if (this.op === 'insert') {
       const list = Array.isArray(this.payload) ? this.payload : [this.payload as Row];
-      const created = list.map((r) => ({ id: `${this.table}-${rows.length + 1}`, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...r }));
+      const created = list.map((r, i) => ({ id: fakeUuid(rows.length + i + 1), created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...r }));
       rows.push(...created);
       return this.finish(created);
     }
