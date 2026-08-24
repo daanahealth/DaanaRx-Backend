@@ -36,7 +36,7 @@ import statsRoutes from '../services/inventory/src/routes/stats';
 import itemRoutes from '../services/inventory/src/routes/items';
 import itemsNextCodeRoutes from '../services/inventory/src/routes/items-next-code';
 import settingsRoutes from '../services/inventory/src/routes/settings';
-import providerRoutes from '../services/inventory/src/routes/provider';
+import providerMedicationRoutes from '../services/inventory/src/routes/provider';
 // Transaction
 import transactionRoutes from '../services/transaction/src/routes/transactions';
 import cartsRoutes from '../services/transaction/src/routes/carts';
@@ -93,7 +93,7 @@ app.use('/inventory/units', unitRoutes);
 app.use('/inventory/items', itemsNextCodeRoutes); // /items/next-code before itemRoutes' /:id
 app.use('/inventory/items', itemRoutes);
 app.use('/inventory/settings', settingsRoutes);
-app.use('/inventory/provider', providerRoutes); // read-only medication-level aggregation
+app.use('/inventory/provider', providerMedicationRoutes); // read-only medication-level aggregation
 app.use('/inventory', statsRoutes); // /stats, /expiry/*
 
 // ---- Transaction (specific prefixes before the root transactionRoutes) ----
