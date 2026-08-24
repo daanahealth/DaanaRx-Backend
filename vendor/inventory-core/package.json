@@ -1,6 +1,6 @@
 {
   "name": "@daana-health/inventory-core",
-  "version": "0.1.0",
+  "version": "0.0.2",
   "description": "Generic inventory engine: types, state machine, FEFO sort, code generators, validators.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

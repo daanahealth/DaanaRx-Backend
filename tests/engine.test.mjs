@@ -11,7 +11,8 @@ const core = require('../vendor/inventory-core');
 const {
   compareFEFO, sortFEFO,
   assertTransition, canTransition, allowedTransitions,
-  isActiveStatus, isTerminalStatus, isSearchableForRestrictedUser, InvalidStatusTransitionError,
+  isActiveStatus, isTerminalStatus, isOutOfBinStatus, isSearchableForRestrictedUser, InvalidStatusTransitionError,
+  UNIT_RETURNED_REASON,
   renderCodeTemplate, createTemplateCodeGenerator, CodeTemplateError,
   ValidatorRegistry, ok, fail,
 } = core;
@@ -60,11 +61,19 @@ test('status: valid transitions from active', () => {
   }
 });
 
-test('status: terminal states have no exits', () => {
-  assert.deepEqual([...allowedTransitions.checked_out], []);
+test('status: removed is the only terminal state; checked_out can return to shelf', () => {
+  assert.deepEqual([...allowedTransitions.checked_out], ['active']);
   assert.deepEqual([...allowedTransitions.removed], []);
-  assert.equal(canTransition('checked_out', 'active'), false);
+  assert.equal(canTransition('checked_out', 'active'), true);
+  assert.equal(canTransition('checked_out', 'pending_approval'), false);
+  assert.equal(isTerminalStatus('checked_out'), false);
+  assert.equal(isTerminalStatus('removed'), true);
+  assert.equal(isOutOfBinStatus('checked_out'), true);
+  assert.equal(isOutOfBinStatus('removed'), true);
+  assert.equal(isOutOfBinStatus('active'), false);
+  assert.equal(UNIT_RETURNED_REASON, 'unit_returned');
   assert.throws(() => assertTransition('removed', 'active'), InvalidStatusTransitionError);
+  assert.throws(() => assertTransition('checked_out', 'pending_approval'), InvalidStatusTransitionError);
 });
 
 test('status: identity transition is rejected', () => {

@@ -42,14 +42,9 @@ describe('items API — state machine enforcement', () => {
   });
 
   describe('assertTransition (blocked)', () => {
-    test('checked_out is terminal', () => {
-      const targets: ItemStatus[] = [
-        'active',
-        'in_cart',
-        'pending_approval',
-        'removed',
-        'expired',
-      ];
+    test('checked_out only exits via return to shelf (inventory-core 0.0.2)', () => {
+      expect(() => assertTransition('checked_out', 'active')).not.toThrow();
+      const targets: ItemStatus[] = ['in_cart', 'pending_approval', 'removed', 'expired'];
       for (const t of targets) {
         expect(() => assertTransition('checked_out', t)).toThrow(InvalidStatusTransitionError);
       }
@@ -97,7 +92,8 @@ describe('items API — state machine enforcement', () => {
     test('returns false for blocked pairs (including identity)', () => {
       expect(canTransition('active', 'active')).toBe(false);
       expect(canTransition('removed', 'active')).toBe(false);
-      expect(canTransition('checked_out', 'active')).toBe(false);
+      expect(canTransition('checked_out', 'active')).toBe(true); // return to shelf
+      expect(canTransition('checked_out', 'pending_approval')).toBe(false);
     });
   });
 });

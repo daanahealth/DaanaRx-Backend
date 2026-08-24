@@ -8,9 +8,10 @@
 // cancel / deny / expire / provider deactivation, or converted to
 // `checked_out` on fulfil.
 //
-// Every status change goes through assertTransition (inside casItemStatus);
-// the single exception is the superadmin "return" (`checked_out -> active`),
-// which inventory-core's state machine does not model — see returnUnits().
+// Every status change goes through assertTransition (inside casItemStatus),
+// including the superadmin "return" (`checked_out -> active`), which
+// inventory-core >= 0.0.2 models as UNIT_RETURNED_REASON — see returnUnits()
+// and the fulfil rollback in fulfillRequest().
 //
 // Every write to `transactions` sets actor_kind (migration 005 CHECK):
 //   * human actions            -> 'user' + actor_id
@@ -24,7 +25,7 @@
 // approach as stats.ts / the A3 provider read surface).
 
 import { supabaseServer } from '../utils/supabase';
-import { casItemStatus, casItemStatusUnchecked, logTransaction } from '../utils/audit';
+import { casItemStatus, logTransaction } from '../utils/audit';
 import type { ActorKind, RequestTransactionAction } from '../utils/audit';
 import { clinicSuperadminIds, insertNotifications } from '../utils/notify';
 import type { NotificationKind } from '../utils/notify';
@@ -39,6 +40,7 @@ import {
   snapshotOf,
   todayISO,
 } from '../../../../lib/medication-key';
+import { UNIT_RETURNED_REASON } from '@daana-health/inventory-core';
 import type { ItemStatus } from '@daana-health/inventory-core';
 
 // ---------------------------------------------------------------------------
@@ -602,7 +604,7 @@ export async function fulfillRequest(request: RequestRow, actorId: string, now =
     const ok = await casItemStatus(u.item_id, 'pending_approval', 'checked_out', actorId);
     if (!ok) {
       console.error(`[ALERT] dispense request ${request.id}: unit ${u.item_id} changed status during fulfilment; rolling back`);
-      for (const id of flipped) await casItemStatusUnchecked(id, 'checked_out', 'pending_approval', actorId);
+      await rollbackFulfil(request, provider, flipped, actorId, items);
       throw new RequestError(409, MSG_INTEGRITY, { integrity: 'broken', itemIds: [u.item_id] });
     }
     flipped.push(u.item_id);
@@ -612,7 +614,7 @@ export async function fulfillRequest(request: RequestRow, actorId: string, now =
     status: 'fulfilled', fulfilled_by: actorId, resolved_at: nowIso(now),
   });
   if (!updated) {
-    for (const id of flipped) await casItemStatusUnchecked(id, 'checked_out', 'pending_approval', actorId);
+    await rollbackFulfil(request, provider, flipped, actorId, items);
     throw new RequestError(409, 'This request was resolved concurrently; refresh');
   }
   await markReleased(request.id, flipped);
@@ -634,10 +636,91 @@ export async function fulfillRequest(request: RequestRow, actorId: string, now =
 }
 
 /**
+ * Compensate a fulfilment that failed part-way (a unit changed status under
+ * us, or the request row was resolved concurrently).
+ *
+ * Fulfil flips units one at a time, so on failure some units are already
+ * `checked_out`. inventory-core has NO `checked_out -> pending_approval` edge
+ * (and we deliberately do not want one: a dispensed unit only ever comes back
+ * to the shelf, never straight into a reservation). So instead of an
+ * unchecked UPDATE we compensate with two legal, audited edges per unit:
+ *
+ *   1. `checked_out -> active`  — the 0.0.2 return-to-shelf edge, logged as
+ *      `unit_returned` with reason FULFIL_ROLLBACK_REASON so the audit trail
+ *      shows the unit was never really dispensed;
+ *   2. `active -> pending_approval` — re-reserve it (logged `request_created`,
+ *      same reason) so the request stays `pending` with its units intact and
+ *      can be retried.
+ *
+ * `transactions.reason` is shown verbatim as the Reason column in the frontend
+ * log / CSV export, so the reason reads as prose rather than a machine tag.
+ *
+ * If step 2 loses a race (another request grabbed the unit while it was
+ * briefly `active`), the unit is left where it is, its join row is marked
+ * released, and the E8 integrity alert is logged — the next fulfil attempt
+ * will then refuse with MSG_INTEGRITY exactly as today, rather than silently
+ * dispensing a unit that now belongs to someone else.
+ */
+/** Prose because `transactions.reason` is a human-facing column (see rollbackFulfil). */
+const FULFIL_ROLLBACK_REASON = 'fulfil rolled back';
+
+async function rollbackFulfil(
+  request: RequestRow,
+  provider: ProviderIdentity | undefined,
+  flipped: string[],
+  actorId: string,
+  items: Map<string, ItemRow>,
+): Promise<void> {
+  const lost: string[] = [];
+  for (const id of flipped) {
+    const item = items.get(id);
+    const returned = await casItemStatus(id, 'checked_out', 'active', actorId);
+    if (!returned) {
+      // Someone else moved it out of checked_out (e.g. a concurrent return);
+      // nothing we can safely undo — flag it and leave it.
+      lost.push(id);
+      continue;
+    }
+    await logTransaction({
+      itemId: id,
+      action: 'unit_returned',
+      actorId,
+      actorKind: 'user',
+      oldValue: { status: 'checked_out' },
+      newValue: { status: 'active', ...requestPayload(request, provider), unit_code: item?.unit_code ?? null, location_id: item?.location_id ?? null },
+      reason: FULFIL_ROLLBACK_REASON,
+      note: `fulfilment of request ${request.id} rolled back`,
+    });
+    const reserved = await casItemStatus(id, 'active', 'pending_approval', actorId);
+    if (!reserved) {
+      lost.push(id);
+      continue;
+    }
+    await logTransaction({
+      itemId: id,
+      action: 'request_created',
+      actorId,
+      actorKind: 'user',
+      oldValue: { status: 'active' },
+      newValue: { status: 'pending_approval', ...requestPayload(request, provider), unit_code: item?.unit_code ?? null },
+      reason: FULFIL_ROLLBACK_REASON,
+      note: `re-reserved after rolled-back fulfilment of request ${request.id}`,
+    });
+  }
+  if (lost.length > 0) {
+    await markReleased(request.id, lost);
+    console.error(
+      `[ALERT] dispense request ${request.id}: reservation integrity broken during fulfil rollback — ` +
+        `${lost.length}/${flipped.length} unit(s) could not be re-reserved (${lost.join(', ')})`,
+    );
+  }
+}
+
+/**
  * Return dispensed units to stock (spec E4 / T7): `checked_out -> active`,
- * original location preserved (never re-coded), quantity untouched. This is
- * the one transition inventory-core marks terminal, so it deliberately uses
- * the unchecked conditional UPDATE — see utils/audit.ts.
+ * original location preserved (never re-coded), quantity untouched. Uses the
+ * checked `checked_out -> active` edge inventory-core 0.0.2 models for
+ * UNIT_RETURNED_REASON; `removed` is now the only terminal status.
  */
 async function returnUnits(
   request: RequestRow, itemIds: string[], actorId: string, reason: string,
@@ -648,7 +731,7 @@ async function returnUnits(
   for (const id of itemIds) {
     const item = items.get(id);
     if (!item || item.status !== 'checked_out') continue;
-    const ok = await casItemStatusUnchecked(id, 'checked_out', 'active', actorId);
+    const ok = await casItemStatus(id, 'checked_out', 'active', actorId);
     if (!ok) continue;
     returned.push(id);
     await logTransaction({
@@ -658,8 +741,11 @@ async function returnUnits(
       actorKind: 'user',
       oldValue: { status: 'checked_out' },
       newValue: { status: 'active', ...requestPayload(request, provider), unit_code: item.unit_code, location_id: item.location_id },
+      // `reason` is rendered verbatim as the human-readable Reason column in the
+      // frontend transaction log / CSV export, so it stays the superadmin's text;
+      // the engine constant rides in the note (the `action` column already says it).
       reason,
-      note: `returned from request ${request.id}`,
+      note: `${UNIT_RETURNED_REASON}: returned from request ${request.id}`,
     });
   }
   return returned;

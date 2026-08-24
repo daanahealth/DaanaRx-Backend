@@ -72,6 +72,12 @@ export async function logTransaction(params: LogTransactionParams) {
  *
  * supabase-js equivalent of "UPDATE items SET status = ? WHERE id = ? AND
  * status = ? RETURNING *" — one statement, atomic in Postgres.
+ *
+ * Every transition is validated against inventory-core's state machine
+ * first (saves a round trip and gives a clear 409 for impossible edges).
+ * Since inventory-core 0.0.2 models `checked_out -> active` (unit_returned),
+ * there is no longer an unchecked escape hatch — every caller goes through
+ * here.
  */
 export async function casItemStatus(
   itemId: string,
@@ -79,24 +85,7 @@ export async function casItemStatus(
   to: ItemStatus,
   actorId: string | null,
 ) {
-  // Validate the transition before touching the DB — saves a round trip and
-  // gives a clear 409 for impossible transitions.
   assertTransition(expectedFrom, to);
-  return casItemStatusUnchecked(itemId, expectedFrom, to, actorId);
-}
-
-/**
- * The raw conditional UPDATE without the state-machine check. Only for the
- * ONE transition inventory-core does not model: a superadmin returning a
- * dispensed unit (`checked_out -> active`, spec E4 "unit_returned"). Every
- * other caller must use casItemStatus().
- */
-export async function casItemStatusUnchecked(
-  itemId: string,
-  expectedFrom: ItemStatus,
-  to: ItemStatus,
-  actorId: string | null,
-) {
   const { data, error } = await supabaseServer
     .from('items')
     .update({

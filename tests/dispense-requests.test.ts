@@ -394,6 +394,74 @@ describe('T4: fulfil', () => {
     expect(reqRows()[0].status).toBe('pending');
     expect(tx().filter((t) => t.action === 'request_fulfilled')).toHaveLength(0);
   });
+
+  /** Intercept the Nth UPDATE on `items` to simulate a competing writer. */
+  function armItemsUpdate(fn: (n: number) => void) {
+    const origFrom = db.from.bind(db);
+    let updates = 0;
+    (db as any).from = (table: string) => {
+      const q = origFrom(table);
+      if (table === 'items') {
+        const update = q.update.bind(q);
+        (q as any).update = (row: any) => { updates += 1; fn(updates); return update(row); };
+      }
+      return q;
+    };
+    return () => { (db as any).from = origFrom; };
+  }
+
+  test('rollback: a unit stolen mid-fulfil returns the already-flipped units to shelf and re-reserves them (checked edges only)', async () => {
+    const id = (await create({ medicationKey: KEY, quantity: 2 })).body.request.id;
+    // update #1: item1 pending_approval -> checked_out (ok); before update #2, item2 is moved out from under us.
+    const disarm = armItemsUpdate((n) => { if (n === 2) itemById(ITEM(2)).status = 'removed'; });
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await request(app).post(`/transactions/requests/${id}/fulfill`).set(asSuper);
+    disarm();
+    errSpy.mockRestore();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe(MSG_INTEGRITY);
+    expect(res.body.itemIds).toEqual([ITEM(2)]);
+    // item1 went checked_out -> active -> pending_approval, so the request stays pending with its unit intact
+    expect(itemById(ITEM(1)).status).toBe('pending_approval');
+    expect(reqRows()[0].status).toBe('pending');
+    expect(db.tables.dispense_request_units.find((j) => j.item_id === ITEM(1))!.released).toBe(false);
+    const returned = tx().filter((t) => t.action === 'unit_returned');
+    expect(returned).toHaveLength(1);
+    expect(returned[0]).toMatchObject({ item_id: ITEM(1), actor_id: SUPER, actor_kind: 'user', reason: 'fulfil rolled back', old_value: { status: 'checked_out' }, new_value: expect.objectContaining({ status: 'active', request_id: id }) });
+    const rereserved = tx().filter((t) => t.action === 'request_created' && t.reason === 'fulfil rolled back');
+    expect(rereserved).toHaveLength(1);
+    expect(rereserved[0]).toMatchObject({ item_id: ITEM(1), old_value: { status: 'active' }, new_value: expect.objectContaining({ status: 'pending_approval', request_id: id }) });
+    expect(tx().filter((t) => t.action === 'request_fulfilled')).toHaveLength(0);
+    // no unchecked edge was ever taken: nothing went checked_out -> pending_approval directly
+    expect(tx().some((t) => t.old_value?.status === 'checked_out' && t.new_value?.status === 'pending_approval')).toBe(false);
+  });
+
+  test('rollback: if the re-reserve loses a race the unit stays active, its join row is released, and E8 alerts', async () => {
+    const id = (await create({ medicationKey: KEY, quantity: 2 })).body.request.id;
+    // #1 item1 -> checked_out ok; #2 item2 stolen; #3 item1 checked_out -> active (rollback step 1);
+    // #4 item1 active -> pending_approval (re-reserve) — another request grabs it first.
+    const disarm = armItemsUpdate((n) => {
+      if (n === 2) itemById(ITEM(2)).status = 'removed';
+      if (n === 4) itemById(ITEM(1)).status = 'in_cart';
+    });
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await request(app).post(`/transactions/requests/${id}/fulfill`).set(asSuper);
+    disarm();
+    expect(errSpy).toHaveBeenCalledWith(expect.stringMatching(/\[ALERT\].*integrity broken during fulfil rollback.*1\/1/));
+    errSpy.mockRestore();
+    expect(res.status).toBe(409);
+    expect(itemById(ITEM(1)).status).toBe('in_cart'); // left where the competing writer put it
+    expect(db.tables.dispense_request_units.find((j) => j.item_id === ITEM(1))!.released).toBe(true);
+    expect(reqRows()[0].status).toBe('pending');
+    expect(tx().filter((t) => t.action === 'unit_returned' && t.reason === 'fulfil rolled back')).toHaveLength(1);
+    expect(tx().filter((t) => t.action === 'request_created' && t.reason === 'fulfil rolled back')).toHaveLength(0);
+    // the next fulfil attempt refuses on integrity instead of dispensing someone else's unit
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const again = await request(app).post(`/transactions/requests/${id}/fulfill`).set(asSuper);
+    quiet.mockRestore();
+    expect(again.status).toBe(409);
+    expect(again.body.error).toBe(MSG_INTEGRITY);
+  });
 });
 
 describe('T5: deny', () => {
@@ -431,8 +499,10 @@ describe('T7 / E4: return', () => {
     }
     const logs = tx().filter((t) => t.action === 'unit_returned');
     expect(logs).toHaveLength(2);
+    // `reason` stays the human text (it is the frontend log's Reason column); the engine constant rides in the note
     expect(logs[0]).toMatchObject({ actor_id: SUPER, actor_kind: 'user', reason: 'patient declined', old_value: { status: 'checked_out' } });
     expect(logs[0].new_value).toMatchObject({ status: 'active', request_id: id, provider_name: 'Dr Jones' });
+    expect(logs[0].note).toContain('unit_returned');
     expect(logs[0].note).toContain(id);
     // returning again -> nothing left
     expect((await request(app).post(`/transactions/requests/${id}/return`).set(asSuper).send({ reason: 'x' })).status).toBe(409);

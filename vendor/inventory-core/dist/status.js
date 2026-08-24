@@ -4,17 +4,24 @@
 //   active -> in_cart | pending_approval | checked_out | removed | expired
 //   in_cart -> active (cart cleared/expired) | checked_out (approved) | removed
 //   pending_approval -> active (rejected/expired) | checked_out (approved) | removed
-//   checked_out -> (terminal — no further transitions)
+//   checked_out -> active (unit returned to shelf — Provider Role v1 §7.3 / T7)
 //   removed -> (terminal — no further transitions, soft-deleted)
 //   expired -> removed (confirm removal) | checked_out (superadmin override)
+//
+// Return to shelf (`checked_out -> active`, transaction reason "unit_returned"):
+// a dispensed unit that was never handed to the patient (no-show, cancelled
+// visit) goes back on the shelf with the SAME unit code, the SAME location and
+// its quantity untouched — it is never re-coded or re-received. Only this one
+// edge leaves checked_out; `removed` remains the sole terminal status.
 //
 // Concurrent-checkout safety, role gating, and audit logging are enforced at
 // the RPC layer (SQL SECURITY DEFINER functions). This module is the pure
 // in-memory state machine that the API + UI consult.
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.InvalidStatusTransitionError = exports.allowedTransitions = void 0;
+exports.InvalidStatusTransitionError = exports.UNIT_RETURNED_REASON = exports.allowedTransitions = void 0;
 exports.isActiveStatus = isActiveStatus;
 exports.isTerminalStatus = isTerminalStatus;
+exports.isOutOfBinStatus = isOutOfBinStatus;
 exports.isSearchableForRestrictedUser = isSearchableForRestrictedUser;
 exports.assertTransition = assertTransition;
 exports.canTransition = canTransition;
@@ -26,7 +33,7 @@ exports.allowedTransitions = {
     active: ["in_cart", "pending_approval", "checked_out", "removed", "expired"],
     in_cart: ["active", "checked_out", "removed"],
     pending_approval: ["active", "checked_out", "removed"],
-    checked_out: [],
+    checked_out: ["active"],
     removed: [],
     expired: ["removed", "checked_out"],
 };
@@ -41,9 +48,24 @@ function isActiveStatus(s) {
     return s === "active" || s === "in_cart" || s === "pending_approval";
 }
 /**
- * True for statuses that mean the item is no longer in the bin (or never will be).
+ * Transaction reason recorded when a dispensed unit is returned to the shelf
+ * (`checked_out -> active`). Provider Role v1 spec §7.3 (no-show / Return to
+ * Shelf), acceptance test T7.
+ */
+exports.UNIT_RETURNED_REASON = "unit_returned";
+/**
+ * True for statuses with no outgoing transitions. Only `removed` qualifies:
+ * `checked_out` is recoverable via return to shelf (see UNIT_RETURNED_REASON).
+ * Use isOutOfBinStatus() if you need "not physically in the bin".
  */
 function isTerminalStatus(s) {
+    return s === "removed";
+}
+/**
+ * True for statuses that mean the item is not currently in the bin
+ * (dispensed or soft-deleted). Formerly the meaning of isTerminalStatus().
+ */
+function isOutOfBinStatus(s) {
     return s === "checked_out" || s === "removed";
 }
 /**
