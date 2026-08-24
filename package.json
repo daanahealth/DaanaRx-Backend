@@ -6,6 +6,7 @@
     "test": "jest",
     "test:engine": "node --test tests/engine.test.mjs",
     "test:codes": "node --test tests/mass-codes.test.mjs",
+    "test:provider": "node --require ts-node/register --test services/inventory/src/routes/__tests__/provider.test.ts",
     "build:consolidated": "tsc -p tsconfig.consolidated.json",
     "start:consolidated": "node dist-consolidated/consolidated/index.js"
   },

@@ -36,6 +36,7 @@ import statsRoutes from '../services/inventory/src/routes/stats';
 import itemRoutes from '../services/inventory/src/routes/items';
 import itemsNextCodeRoutes from '../services/inventory/src/routes/items-next-code';
 import settingsRoutes from '../services/inventory/src/routes/settings';
+import providerRoutes from '../services/inventory/src/routes/provider';
 // Transaction
 import transactionRoutes from '../services/transaction/src/routes/transactions';
 import cartsRoutes from '../services/transaction/src/routes/carts';
@@ -92,6 +93,7 @@ app.use('/inventory/units', unitRoutes);
 app.use('/inventory/items', itemsNextCodeRoutes); // /items/next-code before itemRoutes' /:id
 app.use('/inventory/items', itemRoutes);
 app.use('/inventory/settings', settingsRoutes);
+app.use('/inventory/provider', providerRoutes); // read-only medication-level aggregation
 app.use('/inventory', statsRoutes); // /stats, /expiry/*
 
 // ---- Transaction (specific prefixes before the root transactionRoutes) ----
@@ -115,7 +117,7 @@ app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 app.listen(PORT, '0.0.0.0', () =>
   console.log(`Daana consolidated API running on port ${PORT}
   /auth/*           (auth + invitations + providers)
-  /inventory/*      (drugs, locations, lots, units, items, settings, stats)
+  /inventory/*      (drugs, locations, lots, units, items, settings, provider, stats)
   /transactions/*   (carts, requests, reports, transaction log, checkout)
   /notifications/*  (feedback, inbox)`),
 );

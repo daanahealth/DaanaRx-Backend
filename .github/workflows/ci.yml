@@ -24,6 +24,8 @@ jobs:
 
       - name: Route + lib unit tests (jest)
         run: npm test
+      - name: Provider read-surface unit tests
+        run: npm run test:provider
 
       # Parity with the daana-precommit-backend skill's lint gate. The repo ships
       # no ESLint config today; this runs ESLint when one is added and otherwise
