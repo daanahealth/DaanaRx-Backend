@@ -43,6 +43,7 @@ import cartsRoutes from '../services/transaction/src/routes/carts';
 import requestsRoutes from '../services/transaction/src/routes/requests';
 import { cancelRequestsForDeactivatedProvider } from '../services/transaction/src/requests/service';
 import { setProviderDeactivatedHandler } from '../services/auth/src/providers/hooks';
+import { startSweepInterval } from '../services/transaction/src/requests/sweep';
 import reportsRoutes, { transactionLogRoutes } from '../services/transaction/src/routes/reports';
 // Notification
 import feedbackRoutes from '../services/notification/src/routes/feedback';
@@ -113,6 +114,9 @@ app.use('/notifications', notificationsRoutes);
 setProviderDeactivatedHandler(cancelRequestsForDeactivatedProvider);
 
 app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
+
+// Dispense-request TTL sweep: lazy on read + best-effort interval; no cron.
+startSweepInterval();
 
 app.listen(PORT, '0.0.0.0', () =>
   console.log(`Daana consolidated API running on port ${PORT}

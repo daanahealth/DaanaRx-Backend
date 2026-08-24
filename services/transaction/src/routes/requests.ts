@@ -13,8 +13,10 @@
 //   POST /:id/deny     { reason }    pending -> denied (units released)
 //   POST /:id/return   { reason }    fulfilled: units checked_out -> active
 //   POST /return-unit  { itemId, reason }   unit-history path for the same
-//   POST /expire                     TTL sweep (T6) + unit-expiry sweep (E7);
-//                                    also accepts x-internal-job-token for cron
+//   POST /expire                     manual/ops trigger for the TTL sweep (T6) + unit-expiry
+//                                    sweep (E7). Not required in production: the same sweep
+//                                    runs lazily (throttled) on GET /, /count, /mine and on an
+//                                    in-process interval — see ../requests/sweep.ts.
 //
 // Any role:
 //   GET  /top?days=30            [{ medicationKey, medicationName, dose, form, count }]
@@ -24,6 +26,7 @@
 import { Router, Request, Response } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { handleTransitionError, UUID_RE } from '../utils/audit';
+import { sweepIfDue } from '../requests/sweep';
 import {
   cancelRequest,
   createRequest,
@@ -122,6 +125,7 @@ router.post('/', requireAuth, PROVIDER, async (req: Request, res: Response) => {
 
 router.get('/mine', requireAuth, PROVIDER, async (req: Request, res: Response) => {
   try {
+    await sweepIfDue();
     const user = (req as any).user;
     res.json({ requests: await listMine(clinicIdOf(req), user.userId) });
   } catch (err) {
@@ -150,6 +154,7 @@ router.get('/', requireAuth, SUPERADMIN, async (req: Request, res: Response) => 
     if (status !== 'pending' && status !== 'resolved') {
       return res.status(400).json({ error: 'status must be pending or resolved' });
     }
+    await sweepIfDue();
     const requests = await listQueue(clinicIdOf(req), status);
     res.json({ status, requests, count: requests.length });
   } catch (err) {
@@ -159,6 +164,7 @@ router.get('/', requireAuth, SUPERADMIN, async (req: Request, res: Response) => 
 
 router.get('/count', requireAuth, SUPERADMIN, async (req: Request, res: Response) => {
   try {
+    await sweepIfDue();
     res.json({ pending: await pendingCount(clinicIdOf(req)) });
   } catch (err) {
     fail(res, err);
